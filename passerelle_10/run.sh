@@ -1,0 +1,105 @@
+#!/usr/bin/with-contenv bashio
+# Passerelle 10.0.0.1 -> Livebox (192.168.1.1) : NAT + DHCP
+set -e
+
+IFACE=$(bashio::config 'interface')
+ADDR=$(bashio::config 'adresse')
+WAN=$(bashio::config 'interface_sortie')
+DHCP=$(bashio::config 'dhcp')
+DHCP_START=$(bashio::config 'dhcp_debut')
+DHCP_END=$(bashio::config 'dhcp_fin')
+DNS=$(bashio::config 'dns')
+
+GW_IP="${ADDR%/*}"
+eval "$(ipcalc -n -p -m "$ADDR")"   # NETWORK, PREFIX, NETMASK
+NET="${NETWORK}/${PREFIX}"
+
+if [ -z "$WAN" ] || [ "$WAN" = "null" ]; then
+    WAN=$(ip route show default | awk '/default/ {print $5; exit}')
+fi
+
+if ! ip link show "$IFACE" >/dev/null 2>&1; then
+    bashio::exit.nok "Interface '$IFACE' introuvable. Interfaces disponibles : $(ls /sys/class/net | tr '\n' ' ')"
+fi
+
+bashio::log.info "Réseau ${NET} sur ${IFACE} (passerelle ${GW_IP}) -> sortie Internet par ${WAN}"
+
+# 1. Adresse 10.0.0.1 sur l'interface
+ip link set "$IFACE" up
+if ! ip -4 addr show dev "$IFACE" | grep -q "inet ${GW_IP}/"; then
+    ip addr add "$ADDR" dev "$IFACE"
+    bashio::log.info "Adresse ${ADDR} ajoutée sur ${IFACE}"
+fi
+
+# 2. Routage IP
+if [ "$(cat /proc/sys/net/ipv4/ip_forward)" != "1" ]; then
+    echo 1 > /proc/sys/net/ipv4/ip_forward \
+        || bashio::log.warning "Impossible d'activer ip_forward (normalement déjà actif sur HA OS)"
+fi
+
+# 3. Choix du bon iptables (celui qu'utilise Docker sur l'hôte)
+IPT=""
+for c in iptables-legacy iptables-nft iptables; do
+    if command -v "$c" >/dev/null 2>&1 && "$c" -t filter -S DOCKER-USER >/dev/null 2>&1; then
+        IPT="$c"; break
+    fi
+done
+[ -z "$IPT" ] && IPT=iptables
+FWD_CHAIN=FORWARD
+"$IPT" -t filter -S DOCKER-USER >/dev/null 2>&1 && FWD_CHAIN=DOCKER-USER
+bashio::log.info "Utilisation de ${IPT} (chaîne ${FWD_CHAIN})"
+
+RULES=(
+    "nat POSTROUTING -s ${NET} ! -d ${NET} -o ${WAN} -j MASQUERADE"
+    "filter ${FWD_CHAIN} -i ${IFACE} -s ${NET} -j ACCEPT"
+    "filter ${FWD_CHAIN} -d ${NET} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT"
+)
+
+add_rules() {
+    for r in "${RULES[@]}"; do
+        set -- $r; t=$1; shift
+        "$IPT" -t "$t" -C "$@" 2>/dev/null || "$IPT" -t "$t" -I "$@"
+    done
+}
+del_rules() {
+    for r in "${RULES[@]}"; do
+        set -- $r; t=$1; shift
+        "$IPT" -t "$t" -D "$@" 2>/dev/null || true
+    done
+}
+
+add_rules
+bashio::log.info "NAT actif : ${NET} -> Internet via ${WAN}"
+
+PID=""
+cleanup() {
+    bashio::log.info "Arrêt : suppression des règles NAT"
+    del_rules
+    [ -n "$PID" ] && kill "$PID" 2>/dev/null || true
+    exit 0
+}
+trap cleanup TERM INT
+
+# 4. DHCP (seulement sur une carte réseau dédiée, sinon conflit avec la Livebox)
+if bashio::var.true "$DHCP"; then
+    if [ "$IFACE" = "$WAN" ]; then
+        bashio::log.warning "DHCP désactivé : ${IFACE} est aussi la carte vers la Livebox (conflit DHCP). Configurez les appareils en IP fixe 10.0.0.x, passerelle ${GW_IP}."
+    else
+        bashio::log.info "DHCP ${DHCP_START} -> ${DHCP_END} sur ${IFACE}"
+        dnsmasq -k --port=0 --no-resolv \
+            --interface="$IFACE" --bind-dynamic \
+            --dhcp-range="${DHCP_START},${DHCP_END},${NETMASK},12h" \
+            --dhcp-option=option:router,"$GW_IP" \
+            --dhcp-option=option:dns-server,"$DNS" \
+            --dhcp-authoritative \
+            --dhcp-leasefile=/data/dnsmasq.leases \
+            --log-dhcp --log-facility=- &
+        PID=$!
+        wait "$PID"
+        exit 0
+    fi
+fi
+
+sleep infinity &
+PID=$!
+wait "$PID"
