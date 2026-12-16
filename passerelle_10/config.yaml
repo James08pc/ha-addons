@@ -1,11 +1,10 @@
 name: "Passerelle 10.0.0.1"
-version: "1.0.0"
+version: "1.0.1"
 slug: passerelle_10
 description: "Fait de Home Assistant une passerelle 10.0.0.1 vers la Livebox (NAT + DHCP)"
 arch:
   - aarch64
   - amd64
-  - armv7
 init: false
 startup: services
 boot: auto
