@@ -31,6 +31,11 @@ if ! ip -4 addr show dev "$IFACE" | grep -q "inet ${GW_IP}/"; then
     bashio::log.info "Adresse ${ADDR} ajoutée sur ${IFACE}"
 fi
 
+OTHERS=$(ip -o -4 addr show | awk -v ip="${GW_IP}/" -v i="$IFACE" 'index($4, ip) == 1 && $2 != i {print $2}' | tr '\n' ' ')
+if [ -n "$OTHERS" ]; then
+    bashio::log.warning "${GW_IP} est aussi sur ${OTHERS}: désactivez IPv4 sur cette carte (Paramètres > Système > Réseau)"
+fi
+
 # 2. Routage IP
 if [ "$(cat /proc/sys/net/ipv4/ip_forward)" != "1" ]; then
     echo 1 > /proc/sys/net/ipv4/ip_forward \
@@ -51,7 +56,8 @@ bashio::log.info "Utilisation de ${IPT} (chaîne ${FWD_CHAIN})"
 
 RULES=(
     "nat POSTROUTING -s ${NET} ! -d ${NET} -o ${WAN} -j MASQUERADE"
-    "filter ${FWD_CHAIN} -i ${IFACE} -s ${NET} -j ACCEPT"
+    # Sans -i : sur un mini PC, câble et Wi-Fi peuvent recevoir tous deux le trafic 10.0.0.x
+    "filter ${FWD_CHAIN} -s ${NET} ! -d ${NET} -j ACCEPT"
     "filter ${FWD_CHAIN} -d ${NET} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT"
 )
 
