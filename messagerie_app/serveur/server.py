@@ -11,6 +11,8 @@ INVITE_TTL = 7 * 86400
 MSG_TTL = 30 * 86400
 QUEUE_MAX = 200 * 1024 * 1024  # bytes of ciphertext waiting per member
 BODY_MAX = 24 * 1024 * 1024
+BLOB_MAX = 65 * 1024 * 1024  # one encrypted video or document
+BLOB_QUOTA = 500 * 1024 * 1024  # waiting on the server, per sender
 INGRESS_IP = "172.30.32.2"
 
 db = sqlite3.connect(os.path.join(DATA, "relay.db"))
@@ -21,7 +23,11 @@ CREATE TABLE IF NOT EXISTS invites(token TEXT PRIMARY KEY, label TEXT, expires R
 CREATE TABLE IF NOT EXISTS members(id INTEGER PRIMARY KEY AUTOINCREMENT, pseudo TEXT, pseudo_key TEXT UNIQUE,
   pubkey TEXT, secret TEXT, label TEXT);
 CREATE TABLE IF NOT EXISTS queue(seq INTEGER PRIMARY KEY AUTOINCREMENT, dest INTEGER, size INTEGER, created REAL, body TEXT);
+CREATE TABLE IF NOT EXISTS blobs(id TEXT PRIMARY KEY, owner INTEGER, size INTEGER, created REAL);
+CREATE TABLE IF NOT EXISTS blob_dest(id TEXT, dest INTEGER, PRIMARY KEY(id, dest));
 """)
+BLOBS = os.path.join(DATA, "blobs")
+os.makedirs(BLOBS, exist_ok=True)
 if "quiet" not in [c[1] for c in db.execute("PRAGMA table_info(queue)")]:
     db.execute("ALTER TABLE queue ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0")  # upgrade from 1.0
 if "admin" not in [c[1] for c in db.execute("PRAGMA table_info(members)")]:
@@ -124,7 +130,7 @@ async def sync(request):
     after = int(request.query.get("after", 0))
     peek = "peek" in request.query  # background notifier: only wants to know that something arrived
     event = asyncio.Event()
-    if not peek:
+    if not peek and "bg" not in request.query:  # bg: the phone fetches while the app is closed
         arrived = not online(me)
         seen[me] = time.time()
         if arrived:
@@ -236,10 +242,70 @@ async def ack(request):
     return web.json_response({})
 
 
+def drop_blobs(where, args=()):
+    """Forget the blobs matching `where`, then their files."""
+    ids = [r[0] for r in db.execute(f"SELECT id FROM blobs WHERE {where}", args)]
+    with db:
+        for i in ids:
+            db.execute("DELETE FROM blobs WHERE id=?", (i,))
+            db.execute("DELETE FROM blob_dest WHERE id=?", (i,))
+    for i in ids:
+        try:
+            os.remove(os.path.join(BLOBS, i))
+        except FileNotFoundError:
+            pass
+
+
+RECEIVED = "id NOT IN (SELECT id FROM blob_dest)"  # every recipient has it
+
+
+async def blob_put(request):
+    """Stores one file, already encrypted by the sender, for the given recipients."""
+    me = auth(request)
+    dests = {int(d) for d in request.query["to"].split(",")}
+    used = db.execute("SELECT COALESCE(SUM(size),0) FROM blobs WHERE owner=?", (me,)).fetchone()[0]
+    if (request.content_length or 0) > BLOB_MAX or used > BLOB_QUOTA:
+        return fail(413, "too_big")
+    blob_id, size = secrets.token_hex(16), 0
+    path = os.path.join(BLOBS, blob_id)
+    try:
+        with open(path, "wb") as f:
+            async for chunk in request.content.iter_chunked(262144):
+                size += len(chunk)
+                if size > BLOB_MAX:
+                    raise ValueError
+                f.write(chunk)
+        with db:
+            db.execute("INSERT INTO blobs VALUES(?,?,?,?)", (blob_id, me, size, time.time()))
+            db.executemany("INSERT INTO blob_dest VALUES(?,?)", [(blob_id, d) for d in dests])
+    except BaseException:  # also when the phone disconnects halfway
+        os.remove(path)
+        raise
+    return web.json_response({"id": blob_id})
+
+
+async def blob_get(request):
+    me, blob_id = auth(request), request.query["id"]
+    if not db.execute("SELECT 1 FROM blob_dest WHERE id=? AND dest=?", (blob_id, me)).fetchone():
+        return fail(404, "gone")
+    return web.FileResponse(os.path.join(BLOBS, blob_id), headers={"Content-Type": "application/octet-stream"})
+
+
+async def blob_done(request):
+    me = auth(request)
+    blob_id = str((await request.json())["id"])
+    with db:
+        db.execute("DELETE FROM blob_dest WHERE id=? AND dest=?", (blob_id, me))
+    drop_blobs(f"id=? AND {RECEIVED}", (blob_id,))
+    return web.json_response({})
+
+
 def remove_member(member_id):
     with db:
         db.execute("DELETE FROM members WHERE id=?", (member_id,))
         db.execute("DELETE FROM queue WHERE dest=?", (member_id,))
+        db.execute("DELETE FROM blob_dest WHERE dest=?", (member_id,))
+    drop_blobs(f"owner=? OR {RECEIVED}", (member_id,))
     wake()
 
 
@@ -310,7 +376,8 @@ def api_app():
     app = web.Application(middlewares=[api_errors], client_max_size=BODY_MAX)
     app.add_routes([web.post("/api/join", join), web.get("/api/sync", sync), web.post("/api/send", send),
                     web.post("/api/ack", ack), web.post("/api/leave", leave), web.post("/api/away", away),
-                    web.post("/api/invite", invite), web.get("/join", join_page),
+                    web.post("/api/invite", invite), web.post("/api/blob", blob_put), web.get("/api/blob", blob_get),
+                    web.post("/api/blobdone", blob_done), web.get("/join", join_page),
                     web.route("OPTIONS", "/api/{name}", leave)])  # answered by the middleware
     return app
 
@@ -328,11 +395,15 @@ async def purge():
         with db:
             db.execute("DELETE FROM queue WHERE created<?", (time.time() - MSG_TTL,))
             db.execute("DELETE FROM invites WHERE expires<?", (time.time(),))
+        drop_blobs("created<?", (time.time() - MSG_TTL,))
         await asyncio.sleep(3600)
 
 
 async def main():
     opts = options()
+    known = {r[0] for r in db.execute("SELECT id FROM blobs")}
+    for name in set(os.listdir(BLOBS)) - known:  # upload cut by a restart
+        os.remove(os.path.join(BLOBS, name))
     context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
     context.load_cert_chain(os.path.join(os.environ.get("SSL_DIR", "/ssl"), opts.get("certfile", "fullchain.pem")),
                             os.path.join(os.environ.get("SSL_DIR", "/ssl"), opts.get("keyfile", "privkey.pem")))
