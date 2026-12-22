@@ -1,6 +1,5 @@
 """Blind relay: stores and forwards ciphertext. It never holds a key that can read a message."""
 import asyncio, hashlib, io, json, os, secrets, sqlite3, ssl, time
-from urllib.parse import quote
 
 import segno
 from aiohttp import web
@@ -25,6 +24,8 @@ CREATE TABLE IF NOT EXISTS queue(seq INTEGER PRIMARY KEY AUTOINCREMENT, dest INT
 """)
 if "quiet" not in [c[1] for c in db.execute("PRAGMA table_info(queue)")]:
     db.execute("ALTER TABLE queue ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0")  # upgrade from 1.0
+if "admin" not in [c[1] for c in db.execute("PRAGMA table_info(members)")]:
+    db.execute("ALTER TABLE members ADD COLUMN admin INTEGER NOT NULL DEFAULT 0")  # upgrade from 1.2
 waiters: dict[int, set] = {}
 seen: dict[int, float] = {}  # last time the app was open, in memory only
 ONLINE_FOR = 60
@@ -146,7 +147,8 @@ async def sync(request):
                 continue
             people = members()
             here = [p["id"] for p in people if online(p["id"])]
-            version = digest(json.dumps([people, here]))[:16]
+            admin = is_admin(me)
+            version = digest(json.dumps([people, here, admin]))[:16]
             rows, size = [], 0
             for seq, n, body in db.execute("SELECT seq,size,body FROM queue WHERE dest=? AND seq>? ORDER BY seq", (me, after)):
                 rows.append({"seq": seq, **json.loads(body)})
@@ -155,13 +157,54 @@ async def sync(request):
                     break
             if rows or version != known or left <= 0:
                 last = {i: int(t * 1000) for i, t in seen.items()}
-                return web.json_response({"v": version, "members": people, "online": here, "seen": last, "messages": rows})
+                return web.json_response({"v": version, "members": people, "online": here, "seen": last, "admin": admin, "messages": rows})
             try:
                 await asyncio.wait_for(event.wait(), left)
             except asyncio.TimeoutError:
                 pass
     finally:
         waiters[me].discard(event)
+
+
+def is_admin(member_id):
+    return bool(db.execute("SELECT 1 FROM members WHERE id=? AND admin=1", (member_id,)).fetchone())
+
+
+def new_invite(label):
+    """Single-use invitation link, or None while public_url is not set. The token stays after '#': never sent to a server."""
+    url = options().get("public_url", "").rstrip("/")
+    if not url.startswith("https://"):
+        return None
+    token = secrets.token_urlsafe(32)
+    with db:
+        db.execute("INSERT INTO invites VALUES(?,?,?)", (digest(token), label, time.time() + INVITE_TTL))
+    return f"{url}/join#t={token}"
+
+
+async def invite(request):
+    """An administrator invites someone from the app."""
+    me = auth(request)
+    if not is_admin(me):
+        return fail(403, "not_admin")
+    label = str((await request.json())["label"]).strip()[:40]
+    pseudo = db.execute("SELECT pseudo FROM members WHERE id=?", (me,)).fetchone()[0]
+    link = new_invite(f"{label or 'invité'} (par {pseudo})")
+    return web.json_response({"link": link}) if link else fail(503, "no_public_url")
+
+
+# opened by a phone's camera app: offers to open the app, or to get it first
+JOIN_PAGE = """<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Invitation</title><style>body{margin:0;background:#0b0f14;color:#eaf1f8;font:18px/1.45 system-ui,sans-serif;text-align:center;padding:3rem 1.5rem}
+a{display:block;margin:1rem auto;max-width:20rem;padding:1rem;border-radius:2rem;text-decoration:none;font-weight:700;background:#3df5b0;color:#04231a}
+a+a{background:#151c25;color:#eaf1f8}</style><h1>Messagerie privée</h1><p>Vous êtes invité.</p>
+<a href="APK">1. Installer l'application</a><a id="open" href="#">2. Ouvrir l'invitation</a><p>Android 9 ou plus récent.</p>
+<script>const t=new URLSearchParams(location.hash.slice(1)).get("t");
+if(t)document.getElementById("open").href="hamsg://join?u="+encodeURIComponent(location.origin)+"&t="+encodeURIComponent(t)</script>
+""".replace("APK", "https://github.com/James08pc/ha-addons/raw/main/messagerie_app/Messagerie.apk")
+
+
+async def join_page(request):
+    return web.Response(text=JOIN_PAGE, content_type="text/html", headers={"Referrer-Policy": "no-referrer"})
 
 
 async def send(request):
@@ -224,7 +267,7 @@ async def ingress_only(request, handler):
 
 def admin_page(notice="", qr=None):
     now = time.time()
-    people = db.execute("SELECT id,pseudo,label FROM members ORDER BY id").fetchall()
+    people = db.execute("SELECT id,pseudo,label,admin FROM members ORDER BY id").fetchall()
     invites = [(t, label, max(1, round((expires - now) / 86400)))
                for t, label, expires in db.execute("SELECT token,label,expires FROM invites WHERE expires>?", (now,))]
     text = admin_ui.render(people, invites, bool(options().get("public_url")), notice, qr)
@@ -237,13 +280,9 @@ async def admin_index(request):
 
 async def admin_invite(request):
     label = (await request.post())["label"].strip()[:40]
-    url = options().get("public_url", "").rstrip("/")
-    if not url.startswith("https://"):
+    link = new_invite(label)
+    if not link:
         return admin_page("« public_url » doit commencer par https://")
-    token = secrets.token_urlsafe(32)
-    with db:
-        db.execute("INSERT INTO invites VALUES(?,?,?)", (digest(token), label, time.time() + INVITE_TTL))
-    link = f"hamsg://join?u={quote(url, safe='')}&t={token}"
     svg = io.BytesIO()
     segno.make(link, error="m").save(svg, kind="svg", scale=6, border=4, xmldecl=False, omitsize=True)
     return admin_page(qr=(label, svg.getvalue().decode()))
@@ -251,6 +290,13 @@ async def admin_invite(request):
 
 async def admin_revoke(request):
     remove_member(int((await request.post())["id"]))
+    return admin_page()
+
+
+async def admin_role(request):
+    with db:
+        db.execute("UPDATE members SET admin=1-admin WHERE id=?", (int((await request.post())["id"]),))
+    wake()
     return admin_page()
 
 
@@ -264,6 +310,7 @@ def api_app():
     app = web.Application(middlewares=[api_errors], client_max_size=BODY_MAX)
     app.add_routes([web.post("/api/join", join), web.get("/api/sync", sync), web.post("/api/send", send),
                     web.post("/api/ack", ack), web.post("/api/leave", leave), web.post("/api/away", away),
+                    web.post("/api/invite", invite), web.get("/join", join_page),
                     web.route("OPTIONS", "/api/{name}", leave)])  # answered by the middleware
     return app
 
@@ -271,7 +318,8 @@ def api_app():
 def admin_app():
     app = web.Application(middlewares=[ingress_only])
     app.add_routes([web.get("/", admin_index), web.post("/invite", admin_invite),
-                    web.post("/revoke", admin_revoke), web.post("/cancel", admin_cancel)])
+                    web.post("/revoke", admin_revoke), web.post("/cancel", admin_cancel),
+                    web.post("/role", admin_role)])
     return app
 
 

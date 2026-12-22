@@ -20,6 +20,8 @@ input,button{font:inherit;border-radius:.8rem}
 input[name=label]{flex:1;min-width:11rem;padding:.75rem 1rem;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
 button{cursor:pointer;border:0;padding:.75rem 1.1rem;font-weight:600;background:var(--accent);color:#fff}
 button.quiet{background:transparent;color:var(--danger);padding:.45rem .7rem;border:1px solid var(--line)}
+button.role{color:var(--accent)}
+li{flex-wrap:wrap}
 button:hover{filter:brightness(1.12)}
 :focus-visible{outline:3px solid var(--accent2);outline-offset:2px}
 ul{list-style:none;margin:0;padding:0}
@@ -36,19 +38,21 @@ li:first-child{border-top:0}
 """
 
 
-def _row(name, detail, button, action, field, value, confirm=""):
+def _row(name, detail, button, action, field, value, confirm="", extra=""):
     hue = sum(name.encode()) * 47 % 360
     ask = f' onsubmit="return confirm(\'{confirm}\')"' if confirm else ""
     return (f'<li><span class="avatar" style="--h:{hue}" aria-hidden="true">{escape(name[:1].upper())}</span>'
-            f'<span class="who"><b>{escape(name)}</b><small>{escape(detail)}</small></span>'
+            f'<span class="who"><b>{escape(name)}</b><small>{escape(detail)}</small></span>{extra}'
             f'<form method="post" action="{action}"{ask}><input type="hidden" name="{field}" value="{value}">'
             f'<button class="quiet">{button}</button></form></li>')
 
 
 def render(members, invites, ready, notice="", qr=None):
-    """members: (id, pseudo, label); invites: (token_hash, label, days_left); qr: (label, svg)."""
-    who = "".join(_row(p, f"Invitation « {label} »", "Exclure", "revoke", "id", i, "Exclure ce membre ?")
-                  for i, p, label in members)
+    """members: (id, pseudo, label, admin); invites: (token_hash, label, days_left); qr: (label, svg)."""
+    who = "".join(_row(p, ("Administrateur · " if admin else "") + f"Invitation « {label} »", "Exclure", "revoke", "id", i,
+                       "Exclure ce membre ?", f'<form method="post" action="role"><input type="hidden" name="id" value="{i}">'
+                       f'<button class="quiet role">{"Retirer admin" if admin else "Nommer admin"}</button></form>')
+                  for i, p, label, admin in members)
     pending = "".join(_row(label, f"Expire dans {days} j", "Annuler", "cancel", "token", token)
                       for token, label, days in invites)
     if not ready:
