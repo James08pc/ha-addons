@@ -1,0 +1,27 @@
+name: Messagerie privée
+version: "1.2.0"
+slug: messagerie_privee
+description: Relais de messagerie chiffrée de bout en bout, invitations par QR code
+arch: [amd64, aarch64]
+init: false
+startup: application
+boot: auto
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:message-lock
+panel_title: Messagerie
+panel_admin: true
+map:
+  - ssl
+ports:
+  8765/tcp: 8765
+ports_description:
+  8765/tcp: Accès HTTPS de l'application
+options:
+  public_url: ""
+  certfile: fullchain.pem
+  keyfile: privkey.pem
+schema:
+  public_url: str
+  certfile: str
+  keyfile: str

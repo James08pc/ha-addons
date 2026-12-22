@@ -1,0 +1,4 @@
+FROM python:3.13-alpine
+RUN pip install --no-cache-dir aiohttp segno
+COPY server.py admin_ui.py run.sh /app/
+CMD ["sh", "/app/run.sh"]
