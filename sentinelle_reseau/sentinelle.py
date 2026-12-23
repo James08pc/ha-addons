@@ -288,6 +288,25 @@ class Moteur:
         self.prevenir(cle, self.alertes[cle])
         return self.alertes[cle]["infos"]
 
+    def reinitialiser(self):
+        """Efface toutes les alertes, ignorées comprises : ce qui existe encore sera de nouveau signalé."""
+        with self.verrou:
+            cles = list(self.alertes)
+            self.alertes.clear()
+            self.a_notifier, self.notifs = [], []
+            self.derniere_verif = 0  # relance la vérification des ports, sinon attente d'un jour
+            self.sauver()
+        return cles
+
+    def effacer_notifications(self, cles):
+        for cle in cles:
+            try:
+                self.appeler_ha("services/persistent_notification/dismiss",
+                                {"notification_id": "sentinelle_" + re.sub(r"\W", "_", cle)})
+            except OSError as e:
+                print(f"Notification non effacée : {e}")
+        self.publier()
+
     def prevenir(self, cle, a):
         t, gravite, titre = time.time(), a["gravite"], a["titre"]
         print(f"ALERTE [{gravite}] {titre} : {a['detail']}")
@@ -648,6 +667,11 @@ def serveur(moteur, adresse, client):
                 if not 0 < n < 10000 or self.headers.get("Content-Type") != "application/json":
                     raise ValueError
                 d = json.loads(self.rfile.read(n))
+                if self.path == "/api/reinitialiser":
+                    cles = moteur.reinitialiser()
+                    self.repondre(200, b"{}")
+                    moteur.effacer_notifications(cles)
+                    return
                 with moteur.verrou:
                     if self.path == "/api/alerte":
                         moteur.alertes[d["cle"]]["ignoree"] = bool(d["ignoree"])

@@ -45,3 +45,7 @@ Pour un service accessible depuis Internet, Sentinelle note les 50 dernières ad
 ## Dans Home Assistant
 
 `sensor.sentinelle_alertes` et `sensor.sentinelle_appareils` sont mis à jour chaque minute et utilisables dans vos automatisations.
+
+## Remettre à zéro
+
+En bas de « À vérifier », « Effacer toutes les alertes » supprime les alertes (ignorées comprises) et relance la vérification des ports. Les appareils et leurs noms sont conservés ; ce qui est toujours présent est de nouveau signalé.

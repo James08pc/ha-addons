@@ -4,7 +4,9 @@ import os
 import socket
 import struct
 import tempfile
+import threading
 import time
+import urllib.request
 
 os.environ["SENTINELLE_DATA"] = tempfile.mkdtemp()
 import sentinelle as s  # noqa: E402
@@ -187,4 +189,21 @@ assert m.nom("192.168.1.68") == "Tab 10 (192.168.1.68)"
 # État relu après redémarrage
 m.sauver()
 assert s.Moteur({}).alertes == m.alertes
+
+# Remise à zéro : alertes effacées (ignorées comprises), appareils gardés, puis de nouveau signalées
+m.alerte("x", "elevee", "t", "d", "c")
+m.alertes["x"]["ignoree"] = True
+appareils, appels = dict(m.appareils), []
+m.appeler_ha = lambda chemin, corps: appels.append(chemin)
+serv = s.serveur(m, "127.0.0.1", "127.0.0.1")
+threading.Thread(target=serv.serve_forever, daemon=True).start()
+urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{serv.server_port}/api/reinitialiser",
+                       b'{"tout":true}', {"Content-Type": "application/json"}), timeout=5)
+serv.shutdown()
+serv.server_close()
+time.sleep(0.5)
+assert m.alertes == {} and s.Moteur({}).alertes == {} and m.appareils == appareils and m.derniere_verif == 0
+assert "services/persistent_notification/dismiss" in appels
+m.alerte("x", "elevee", "t", "d", "c")
+assert not m.alertes["x"]["ignoree"] and m.a_notifier
 print("OK")
