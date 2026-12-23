@@ -1,5 +1,5 @@
 name: "Passerelle 10.0.0.1"
-version: "1.0.3"
+version: "1.0.4"
 slug: passerelle_10
 description: "Fait de Home Assistant une passerelle 10.0.0.1 vers la Livebox (NAT + DHCP)"
 arch:
