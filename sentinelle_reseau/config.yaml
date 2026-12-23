@@ -1,0 +1,29 @@
+name: "Sentinelle réseau"
+version: "1.0.0"
+slug: sentinelle_reseau
+description: "Surveille le trafic réseau et signale les fuites d'informations et failles de sécurité"
+url: "https://github.com/James08pc/ha-addons/tree/main/sentinelle_reseau"
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: application
+boot: auto
+host_network: true
+privileged:
+  - NET_RAW
+homeassistant_api: true
+ingress: true
+ingress_port: 8973
+panel_icon: mdi:shield-search
+panel_title: Sentinelle
+options:
+  interfaces: []
+  verification_ports: true
+  gravite_notification: elevee
+schema:
+  interfaces:
+    - match(^[a-zA-Z0-9_.-]{1,15}$)
+  verification_ports: bool
+  gravite_notification: list(moyenne|elevee|critique|aucune)
+  service_notification: match(^notify\.[a-z0-9_]+$)?

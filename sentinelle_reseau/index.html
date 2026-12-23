@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sentinelle réseau</title>
+<style>
+:root{color-scheme:light dark;--fond:#f4f5f7;--carte:#fff;--texte:#1b1f24;--doux:#5b6470;--trait:#dfe3e8;--accent:#0369a1;--critique:#b42318;--elevee:#b54708;--moyenne:#475467}
+@media(prefers-color-scheme:dark){:root{--fond:#111417;--carte:#1b1f24;--texte:#e8ebee;--doux:#9aa4b0;--trait:#30363d;--accent:#7cc4f0;--critique:#ff8a80;--elevee:#ffb86b;--moyenne:#b4bdc8}}
+*{box-sizing:border-box}body{margin:0;background:var(--fond);color:var(--texte);font:16px/1.5 system-ui,sans-serif}
+main{max-width:900px;margin:auto;padding:16px}h1{font-size:1.4rem;margin:0}h2{font-size:1.1rem;margin:28px 0 10px}
+.doux{color:var(--doux);font-size:.875rem}.carte{background:var(--carte);border:1px solid var(--trait);border-radius:10px;padding:14px;margin-bottom:10px;overflow-wrap:anywhere}
+.ligne{display:flex;gap:10px;justify-content:space-between;align-items:flex-start}.g{font-size:.8rem;font-weight:700}
+.critique{color:var(--critique)}.elevee{color:var(--elevee)}.moyenne{color:var(--moyenne)}
+.titre{font-weight:600}button{font:inherit;font-size:.875rem;min-height:40px;padding:6px 12px;border-radius:8px;border:1px solid var(--trait);background:none;color:var(--accent);cursor:pointer;flex:none}
+summary{cursor:pointer;color:var(--accent);padding:6px 0}ul{margin:4px 0;padding-left:20px}p{margin:4px 0}
+</style></head><body><main>
+<h1>Sentinelle réseau</h1><p id="etat" class="doux" role="status">Chargement…</p>
+<h2 id="ta">Alertes</h2><div id="alertes"></div>
+<details><summary id="ti"></summary><div id="ignorees"></div></details>
+<h2 id="tp">Appareils</h2><div id="appareils"></div>
+</main><script>
+const $=i=>document.getElementById(i),G={critique:"Critique",elevee:"Élevée",moyenne:"Moyenne"},R=["critique","elevee","moyenne"];
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const date=s=>s?new Date(s*1000).toLocaleString("fr-FR",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"jamais";
+async function post(u,d){const r=await fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(d)});if(!r.ok)alert("La modification n'a pas été enregistrée.");charger()}
+function alerte(a){const c=el("div","carte"),l=el("div","ligne"),g=el("div"),b=el("button","",a.ignoree?"Réactiver":"Ignorer");
+ b.onclick=()=>post("api/alerte",{cle:a.cle,ignoree:!a.ignoree});
+ g.append(el("div","g "+a.gravite,G[a.gravite]),el("div","titre",a.titre));l.append(g,b);
+ c.append(l,el("p","",a.detail),el("p","doux",a.conseil),el("p","doux",`Vu ${a.nombre} fois, dernière fois le ${date(a.derniere)}`));return c}
+function appareil(a){const c=el("div","carte"),l=el("div","ligne"),g=el("div"),b=el("button","","Renommer");
+ b.onclick=()=>{const n=prompt("Nom de l'appareil",a.surnom||a.nom);if(n!==null)post("api/appareil",{mac:a.mac,surnom:n})};
+ g.append(el("div","titre",a.surnom||a.nom||"Appareil inconnu"),el("div","doux",`${a.ip||"IP inconnue"} · ${a.mac}`));l.append(g,b);
+ c.append(l,el("p","doux",`Vu le ${date(a.derniere)} · ${a.connexions} connexions Internet observées`));
+ if(a.ports.length)c.append(el("p","elevee","Ports à risque ouverts : "+a.ports.join(", ")));
+ if(a.domaines.length){const d=el("details"),u=el("ul");d.dataset.mac=a.mac;d.append(el("summary","","Sites demandés"));
+  for(const[n,k]of a.domaines)u.append(el("li","",`${n} (${k})`));d.append(u);c.append(d)}return c}
+async function charger(){try{const r=await fetch("api/etat");if(!r.ok)throw 0;const e=await r.json();
+ const ouverts=new Set([...document.querySelectorAll("details[open][data-mac]")].map(x=>x.dataset.mac));
+ const cap=Object.entries(e.captures).map(([i,s])=>`${i} ${s}`).join(", ")||"aucune carte réseau trouvée";
+ const manque=Object.entries(e.listes).filter(x=>!x[1]).map(x=>x[0]);
+ $("etat").textContent=`Écoute : ${cap}. ${e.paquets} paquets analysés. Ports vérifiés : ${date(e.derniere_verif)}.`
+  +(e.apprentissage?` Découverte des appareils connus : encore ${Math.ceil(e.apprentissage/60)} min.`:"")
+  +(manque.length?` Listes de menaces non chargées : ${manque.join(", ")}.`:"");
+ const tri=e.alertes.sort((a,b)=>R.indexOf(a.gravite)-R.indexOf(b.gravite)||b.derniere-a.derniere),act=tri.filter(a=>!a.ignoree),ign=tri.filter(a=>a.ignoree);
+ $("ta").textContent=`Alertes (${act.length})`;$("ti").textContent=`Alertes ignorées (${ign.length})`;
+ $("alertes").replaceChildren(...(act.length?act.map(alerte):[el("div","carte","Aucune alerte pour le moment.")]));
+ $("ignorees").replaceChildren(...ign.map(alerte));
+ $("tp").textContent=`Appareils (${e.appareils.length})`;
+ $("appareils").replaceChildren(...e.appareils.sort((a,b)=>b.derniere-a.derniere).map(appareil));
+ for(const d of document.querySelectorAll("details[data-mac]"))d.open=ouverts.has(d.dataset.mac);
+}catch{$("etat").textContent="Connexion à Sentinelle impossible, nouvel essai dans 15 secondes."}}
+charger();setInterval(charger,15000);
+</script></body></html>

@@ -1,0 +1,13 @@
+configuration:
+  interfaces:
+    name: Cartes réseau
+    description: Cartes à écouter (ex. enp3s0). Vide = toutes les cartes physiques.
+  verification_ports:
+    name: Vérifier les ports à risque
+    description: Une fois par jour, teste si les appareils du réseau local ont des services dangereux ouverts (Telnet, FTP, ADB...).
+  gravite_notification:
+    name: Notifier à partir de
+    description: Gravité minimale pour recevoir une notification. Toutes les alertes restent visibles dans la page Sentinelle.
+  service_notification:
+    name: Service de notification (facultatif)
+    description: Pour être prévenu sur le téléphone, ex. notify.mobile_app_mon_telephone.

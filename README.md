@@ -4,7 +4,7 @@
 
 1. Dans Home Assistant : **Paramètres → Modules complémentaires → Boutique**
 2. Menu ⋮ → **Dépôts** → ajouter : `https://github.com/James08pc/ha-addons`
-3. Installer **Passerelle 10.0.0.1**
+3. Installer **Passerelle 10.0.0.1** ou **Sentinelle réseau**
 
 ## Add-ons
 
@@ -16,3 +16,7 @@ Fait de Home Assistant une passerelle `10.0.0.1` : les appareils en `10.0.0.x` s
 - **Une seule carte réseau** : DHCP désactivé automatiquement (conflit avec la Livebox). Appareils en IP fixe : `10.0.0.X`, masque `255.255.255.0`, passerelle `10.0.0.1`, DNS `192.168.1.1`.
 
 Options : `interface`, `adresse`, `interface_sortie`, `dhcp`, `dhcp_debut`, `dhcp_fin`, `dns`.
+
+### Sentinelle réseau (`sentinelle_reseau`)
+
+Surveille le trafic vu par Home Assistant et signale les mots de passe envoyés en clair, les sites et serveurs dangereux, les services exposés et les nouveaux appareils. Voir la [documentation](sentinelle_reseau/DOCS.md).

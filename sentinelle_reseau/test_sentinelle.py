@@ -1,0 +1,136 @@
+"""python3 test_sentinelle.py"""
+import os
+import socket
+import struct
+import tempfile
+import time
+
+os.environ["SENTINELLE_DATA"] = tempfile.mkdtemp()
+import sentinelle as s  # noqa: E402
+import ipaddress  # noqa: E402
+
+A, B = "02:00:00:00:00:0a", "00:11:22:33:44:55"
+
+
+def mac(m):
+    return bytes.fromhex(m.replace(":", ""))
+
+
+def arp(m, ip):
+    return b"\xff" * 6 + mac(m) + b"\x08\x06\x00\x01\x08\x00\x06\x04\x00\x01" + mac(m) + socket.inet_aton(ip) + bytes(10)
+
+
+def ip4(src, dst, proto, corps):
+    return bytes(12) + b"\x08\x00\x45" + bytes(8) + bytes([proto]) + bytes(2) + socket.inet_aton(src) + socket.inet_aton(dst) + corps
+
+
+def tcp(src, dst, port, data=b"", drap=0x18):
+    return ip4(src, dst, 6, struct.pack("!HHIIBBHHH", 40000, port, 0, 0, 0x50, drap, 0, 0, 0) + data)
+
+
+def udp(src, dst, port, data):
+    return ip4(src, dst, 17, struct.pack("!HHHH", 40000, port, 0, 0) + data)
+
+
+def dns(nom):
+    return struct.pack("!6H", 1, 256, 1, 0, 0, 0) + b"".join(bytes([len(x)]) + x.encode() for x in nom.split(".")) + b"\0\0\1\0\1"
+
+
+def moteur():
+    m = s.Moteur({"gravite_notification": "elevee"})
+    m.alertes, m.appareils, m.a_notifier = {}, {}, []
+    m.ip_locales, m.mac_locales = {"192.168.1.45"}, {"00:00:00:00:00:01"}
+    m.sous_reseaux, m.passerelle = [ipaddress.ip_network("192.168.1.0/24")], "192.168.1.1"
+    m.menaces.charger("domaines", "# x\nmechant.example\n")
+    m.menaces.charger("botnets", "# x\n162.243.103.246\n")
+    m.menaces.charger("reseaux", '{"cidr":"1.10.16.0/20"}\n{"type":"metadata"}\n')
+    return m
+
+
+# Appareils : silencieux pendant l'apprentissage, alerte ensuite
+m = moteur()
+m.paquet(arp(A, "192.168.1.10"))
+assert m.appareils[A]["ip"] == "192.168.1.10" and not m.alertes
+m.debut = time.time() - 7200
+m.paquet(arp(B, "192.168.1.11"))
+m.paquet(arp("00:00:00:00:00:01", "192.168.1.45"))
+m.paquet(arp("00:11:22:33:44:99", "8.8.8.8"))
+assert list(m.alertes) == [f"nouveau:{B}"] and not m.a_notifier
+
+# Domaines : sous-domaine reconnu, domaine voisin non
+m = moteur()
+m.paquet(arp(A, "192.168.1.10"))
+for d in ("www.bon.example", "pasmechant.example", "a.b.MECHANT.example"):
+    m.paquet(udp("192.168.1.10", "192.168.1.45", 53, dns(d)))
+assert list(m.alertes) == ["domaine:192.168.1.10:a.b.mechant.example"], m.alertes
+assert len(m.appareils[A]["domaines"]) == 3 and len(m.a_notifier) == 1
+m.sauver()
+assert "bon.example" not in open(m.fichier).read()
+
+# Connexions
+m = moteur()
+m.paquet(tcp("192.168.1.10", "93.184.216.34", 443, drap=2))
+assert not m.alertes
+m.paquet(tcp("192.168.1.10", "162.243.103.246", 443, drap=2))
+m.paquet(tcp("192.168.1.10", "1.10.31.255", 443, drap=2))
+m.paquet(tcp("192.168.1.10", "1.10.32.0", 443, drap=2))
+m.paquet(tcp("93.184.216.34", "192.168.1.45", 443, drap=2))
+assert sorted(m.alertes) == ["expose:192.168.1.45:443", "ip:192.168.1.10:1.10.31.255", "ip:192.168.1.10:162.243.103.246"]
+
+# Exploration du réseau ; Home Assistant lui-même est exclu
+m = moteur()
+for p in range(1, 20):
+    m.paquet(tcp("192.168.1.10", "192.168.1.20", p, drap=2))
+assert not m.alertes
+for p in range(20, 30):
+    m.paquet(tcp("192.168.1.10", "192.168.1.20", p, drap=2))
+    m.paquet(tcp("192.168.1.45", "192.168.1.20", p, drap=2))
+assert list(m.alertes) == ["scan:192.168.1.10"]
+
+# Mots de passe en clair : détectés, jamais conservés
+mqtt = lambda f: b"\x10\x20\x00\x04MQTT\x04" + bytes([f]) + b"\0\x3c\0\1a"
+c = s.identifiant_en_clair
+assert c(80, b"GET / HTTP/1.1\r\nAuthorization: Basic c2VjcmV0\r\n\r\n") == "HTTP"
+assert c(80, b"POST /l HTTP/1.1\r\n\r\nuser=a&password=SECRET") == "HTTP"
+assert c(8123, b'POST /l HTTP/1.1\r\n\r\n{"password": "SECRET"}') == "HTTP"
+assert c(80, b"GET /forgot-password HTTP/1.1\r\n\r\n") is None
+assert c(1883, mqtt(0xC2)) == "MQTT" and c(1883, mqtt(0x02)) is None
+assert c(21, b"PASS SECRET\r\n") == "FTP" and c(1883, b"\x10") is None and c(80, b"") is None
+m = moteur()
+m.paquet(tcp("192.168.1.10", "93.184.216.34", 21, b"PASS SECRET\r\n"))
+m.sauver()
+assert "clair:192.168.1.10:93.184.216.34:21" in m.alertes and "SECRET" not in open(m.fichier).read()
+
+# ARP : un changement simple est normal, une alternance ou une box usurpée non
+m = moteur()
+m.paquet(arp(A, "192.168.1.10"))
+m.paquet(arp(B, "192.168.1.10"))
+assert not m.alertes
+m.paquet(arp(A, "192.168.1.10"))
+m.paquet(arp(A, "192.168.1.1"))
+m.paquet(arp(B, "192.168.1.1"))
+assert list(m.alertes) == ["arp:192.168.1.10", f"passerelle:192.168.1.1:{B}"]
+
+# Nom DHCP hostile nettoyé
+dh = bytearray(240)
+dh[0], dh[28:34], dh[236:240] = 1, mac(A), b"\x63\x82\x53\x63"
+assert s.lire_dhcp(bytes(dh) + b"\x0c\x0b<b>tel</b>!\xff") == (A, "btelb")
+
+# Paquets tronqués ou aléatoires : aucune exception imprévue
+import random  # noqa: E402
+random.seed(1)
+for base in (arp(A, "192.168.1.10"), udp("192.168.1.10", "192.168.1.45", 53, dns("a.b.c")), udp("0.0.0.0", "255.255.255.255", 67, bytes(dh)), tcp("192.168.1.10", "192.168.1.2", 1883, mqtt(0xC2))):
+    for _ in range(3000):
+        p = bytearray(base[:random.randrange(len(base) + 1)])
+        for _ in range(3):
+            if p:
+                p[random.randrange(len(p))] = random.randrange(256)
+        try:
+            m.paquet(bytes(p))
+        except (ValueError, IndexError, struct.error):
+            pass
+
+# État relu après redémarrage
+m.sauver()
+assert s.Moteur({}).alertes == m.alertes
+print("OK")
