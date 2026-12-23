@@ -77,6 +77,33 @@ m.paquet(tcp("192.168.1.10", "1.10.32.0", 443, drap=2))
 m.paquet(tcp("93.184.216.34", "192.168.1.45", 443, drap=2))
 assert sorted(m.alertes) == ["expose:192.168.1.45:443", "ip:192.168.1.10:1.10.31.255", "ip:192.168.1.10:162.243.103.246"]
 
+i = m.alertes["expose:192.168.1.45:443"]["infos"]["sources"]
+assert i["93.184.216.34"]["nombre"] == 1 and not i["93.184.216.34"]["dangereuse"]
+for n in range(60):
+    m.paquet(tcp(f"93.184.217.{n}", "192.168.1.45", 443, drap=2))
+m.paquet(tcp("162.243.103.246", "192.168.1.45", 443, drap=2))
+assert len(i) == s.MAX_SOURCES and i["162.243.103.246"]["dangereuse"]
+
+# Une alerte d'une ancienne version est complétée, réévaluée et notifiée une seule fois ; ignorée, elle le reste
+for ignoree in (False, True):
+    m = moteur()
+    m.alertes["expose:192.168.1.45:1883"] = {"gravite": "moyenne", "titre": "x", "detail": "x", "conseil": "x",
+                                             "premiere": 1, "derniere": 1, "nombre": 3, "ignoree": ignoree}
+    for _ in range(2):
+        m.paquet(tcp("93.184.216.34", "192.168.1.45", 1883, drap=2))
+    a = m.alertes["expose:192.168.1.45:1883"]
+    assert (a["gravite"], a["nombre"], a["ignoree"]) == ("elevee", 5, ignoree) and len(m.a_notifier) == (not ignoree)
+
+# Enquête : service qui répond ou non
+m = moteur()
+s.socket.gethostbyaddr = lambda ip: ("scan<b>.example", [], [])
+with socket.create_server(("127.0.0.9", 5027)):
+    for p in (5027, 5028):
+        m.paquet(tcp("93.184.216.34", "127.0.0.9", p, drap=2))
+    m.enqueter()
+r = [m.alertes[f"expose:127.0.0.9:{p}"]["infos"] for p in (5027, 5028)]
+assert [x["repond"] for x in r] == [True, False] and r[0]["sources"]["93.184.216.34"]["nom"] == "scanb.example"
+
 # Exploration du réseau ; Home Assistant lui-même est exclu
 m = moteur()
 for p in range(1, 20):
@@ -85,7 +112,7 @@ assert not m.alertes
 for p in range(20, 30):
     m.paquet(tcp("192.168.1.10", "192.168.1.20", p, drap=2))
     m.paquet(tcp("192.168.1.45", "192.168.1.20", p, drap=2))
-assert list(m.alertes) == ["scan:192.168.1.10"]
+assert list(m.alertes) == ["scan:192.168.1.10"] and len(m.alertes["scan:192.168.1.10"]["infos"]["cibles"]) == 20
 
 # Mots de passe en clair : détectés, jamais conservés
 mqtt = lambda f: b"\x10\x20\x00\x04MQTT\x04" + bytes([f]) + b"\0\x3c\0\1a"

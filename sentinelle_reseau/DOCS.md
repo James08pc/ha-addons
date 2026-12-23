@@ -34,6 +34,10 @@ Le trafic d'un appareil passant par la passerelle peut apparaître aussi au nom 
 
 Les sites demandés restent en mémoire et disparaissent au redémarrage, sauf ceux cités dans une alerte. Rien n'est envoyé à l'extérieur : seules les listes de menaces sont téléchargées (HaGeZi, abuse.ch, Spamhaus).
 
+## Détails des alertes
+
+Pour un service accessible depuis Internet, Sentinelle note les 50 dernières adresses à l'origine des tentatives, cherche leur nom par le DNS et vérifie chaque heure si le service répond.
+
 ## Dans Home Assistant
 
 `sensor.sentinelle_alertes` et `sensor.sentinelle_appareils` sont mis à jour chaque minute et utilisables dans vos automatisations.

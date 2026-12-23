@@ -46,8 +46,8 @@ main{padding-top:18px!important;padding-bottom:90px!important}
 .fleche{width:9px;height:9px;border:solid var(--doux);border-width:0 2px 2px 0;transform:rotate(45deg);transition:transform .15s}
 [aria-expanded=true] .fleche{transform:rotate(225deg)}
 .fiche{padding:2px 14px 12px 72px}
-.fiche dl,.etat dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:4px 14px}dt{color:var(--doux)}dd{margin:0}
-.fiche h3{font-size:.95rem;margin:12px 0 2px}.fiche ul{padding-left:18px}
+.fiche dl,.etat dl,.details dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:4px 14px}dt{color:var(--doux)}dd{margin:0}
+.fiche h3,.details h3{font-size:.95rem;margin:12px 0 2px}.fiche ul,.details ul{padding-left:18px}.details{padding-bottom:12px;font-size:.95rem}.details li{margin-bottom:4px}.mal{color:var(--critique)}
 form{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 12px}form label{flex-basis:100%}
 form input{flex:1 1 150px;min-width:0;min-height:44px;padding:0 10px;border:1px solid var(--doux);border-radius:6px;background:var(--fond)}
 .plein{background:var(--petrole);color:var(--surface);font-weight:600;min-height:44px;padding:0 16px;border-radius:6px}
@@ -73,6 +73,15 @@ function el(t,a={},...enfants){const e=document.createElement(t);for(const[k,v]o
 const pl=(n,s,p=s+"s")=>`${n} ${n>1?p:s}`;
 function quand(t){if(!t)return"jamais";const m=Math.floor((Date.now()/1000-t)/60);return m<1?"à l'instant":m<60?`il y a ${m} min`:m<1440?`il y a ${Math.floor(m/60)} h`:"le "+new Date(t*1000).toLocaleDateString("fr-FR",{day:"numeric",month:"long"})}
 const nom=a=>a.surnom||a.nom_ha||a.nom;
+const POURQUOI={expose:"La box laisse entrer Internet jusqu'à ce service. Des robots testent en permanence toutes les adresses : un mot de passe faible ou un logiciel pas à jour suffit pour entrer.",
+clair:"Le mot de passe circule en texte lisible. Toute personne connectée au même réseau peut le copier.",
+port:"Ce service est souvent mal protégé. Un appareil infecté chez vous pourrait s'en servir pour prendre le contrôle de celui-ci.",
+domaine:"Ce site figure dans une liste publique de sites utilisés pour des virus ou des arnaques.",
+ip:"Cette adresse figure dans une liste publique de serveurs utilisés par des pirates.",
+scan:"Un virus cherche souvent d'autres appareils à infecter en testant beaucoup de services à la suite.",
+nouveau:"Cet appareil n'avait jamais été vu. Il connaît donc votre mot de passe Wi-Fi ou il est branché par câble.",
+arp:"Un pirate peut se faire passer pour un autre appareil afin de recevoir ses échanges. Un simple conflit d'adresse donne le même signe.",
+passerelle:"Tout votre trafic passe par la box. Un appareil qui prend sa place peut le lire."};
 const IP=/\d+\.\d+\.\d+\.\d+/g;
 const concerne=a=>E.appareils.find(d=>a.cle.includes(d.mac))||(a.detail.match(IP)||[]).map(i=>E.appareils.find(d=>d.ip===i)).find(Boolean);
 // Les alertes anciennes ne contiennent que l'adresse : on ajoute le nom connu depuis.
@@ -84,13 +93,23 @@ async function ignorer(liste,oui){try{for(const a of liste)await envoyer("api/al
  catch{await charger();dire("Modification non enregistrée. Vérifiez que Sentinelle est démarrée.")}}
 function voir(d){vue.onglet="appareils";vue.filtre="tous";vue.cherche="";vue.ouverts.add(d.mac);afficher();
  const b=document.querySelector(`[data-f="d${d.mac}"]`);b.scrollIntoView({block:"center"});b.focus({preventScroll:true})}
+function details(a){const x=a.infos||{},s=Object.entries(x.sources||{}).sort((p,q)=>q[1].derniere-p[1].derniere),l=[["Première fois",quand(a.premiere)],["Dernière fois",quand(a.derniere)],["Nombre",`${a.nombre} fois`]];
+ if(x.teste)l.push(["Le service répond",x.repond?`oui, testé ${quand(x.teste)}`:`non, testé ${quand(x.teste)}. La redirection semble inutile.`]);
+ return el("div",{class:"details"},el("h3",{},"Pourquoi c'est signalé"),el("p",{},POURQUOI[a.cle.split(":")[0]]||""),el("h3",{},"Détails"),el("dl",{},...l.flatMap(([k,v])=>[el("dt",{},k),el("dd",{},v)])),
+  s.length>0&&el("h3",{},`Origine des tentatives (${s.length>=50?"50 dernières adresses":pl(s.length,"adresse")})`),
+  s.length>0&&el("ul",{},...s.slice(0,10).map(([ip,o])=>el("li",{},ip+(o.nom?`, ${o.nom}`:""),o.dangereuse&&el("strong",{class:"mal"}," connue comme dangereuse"),el("span",{class:"doux"},` ${o.nombre} fois, ${quand(o.derniere)}`)))),
+  s.length>10&&el("p",{class:"doux"},`Et ${s.length-10} autres.`),
+  a.cle.startsWith("expose:")&&!s.length&&el("p",{class:"doux"},"Les adresses seront notées à la prochaine tentative."),
+  x.cibles&&el("h3",{},"Services testés"),x.cibles&&el("p",{},x.cibles.join(", ")))}
 function groupes(liste,ign){const g={};for(const a of liste)(g[a.titre+a.gravite]??=[]).push(a);
  return Object.values(g).sort((x,y)=>RANG.indexOf(x[0].gravite)-RANG.indexOf(y[0].gravite)||y.length-x.length).map(l=>
  el("section",{class:"groupe g-"+l[0].gravite},el("p",{class:"gravite"},GRAV[l[0].gravite]),el("h2",{},l[0].titre),el("p",{class:"conseil"},l[0].conseil),
   ...l.sort((a,b)=>b.derniere-a.derniere).map(a=>{const d=concerne(a);return el("div",{class:"cas"},el("p",{},lisible(a.detail)),
    el("p",{class:"doux"},`${a.nombre>1?`Vu ${a.nombre} fois, dernière fois`:"Vu"} ${quand(a.derniere)}`),
    el("div",{class:"actions"},el("button",{class:"lien","data-f":"i"+a.cle,onclick:()=>ignorer([a],!ign)},ign?"Rétablir":"Ignorer"),
-    d&&el("button",{class:"lien","data-f":"v"+a.cle,onclick:()=>voir(d)},"Voir l'appareil")))}),
+    d&&el("button",{class:"lien","data-f":"v"+a.cle,onclick:()=>voir(d)},"Voir l'appareil"),
+    el("button",{class:"lien","data-f":"p"+a.cle,"aria-expanded":String(vue.ouverts.has(a.cle)),onclick:()=>{vue.ouverts.delete(a.cle)||vue.ouverts.add(a.cle);afficher()}},vue.ouverts.has(a.cle)?"Masquer les détails":"Détails")),
+   vue.ouverts.has(a.cle)&&details(a))}),
   !ign&&l.length>1&&el("div",{class:"cas"},el("button",{class:"lien","data-f":"t"+l[0].titre,onclick:()=>ignorer(l,true)},`Ignorer les ${l.length}`))))}
 function pageAlertes(){const act=E.alertes.filter(a=>!a.ignoree),ign=E.alertes.filter(a=>a.ignoree);
  return[...(act.length?groupes(act,false):[el("p",{class:"vide"},"Rien à vérifier. Les nouvelles alertes apparaîtront ici.")]),
@@ -104,6 +123,7 @@ function fiche(d,al){const f=el("div",{class:"fiche"});
  f.append(el("dl",{},...[["Adresse",d.ip||"inconnue"],["Identifiant",d.mac],["Repéré",quand(d.premiere)],["Connexions Internet",d.connexions||"aucune observée"],["Ports à risque",d.ports.join(", ")||(E.derniere_verif?"aucun trouvé":"pas encore vérifiés")]].flatMap(([k,v])=>[el("dt",{},k),el("dd",{},String(v))])));
  if(al.length)f.append(el("h3",{},"À vérifier"),el("ul",{},...al.map(a=>el("li",{},a.titre))));
  if(d.domaines.length)f.append(el("h3",{},"Sites demandés"),el("ul",{},...d.domaines.map(([n,k])=>el("li",{},`${n}, ${k} fois`))));
+ if(d.destinations.length)f.append(el("h3",{},"Serveurs contactés"),el("ul",{},...d.destinations.map(([n,k])=>el("li",{},`${n}, ${k} fois`))));
  return f}
 function listeAppareils(){const parMac={};for(const a of E.alertes)if(!a.ignoree){const d=concerne(a);if(d)(parMac[d.mac]??=[]).push(a)}
  const q=vue.cherche.toLowerCase(),num=ip=>!ip?1e12:ip.split(".").reduce((s,x)=>s*256+ +x,0);

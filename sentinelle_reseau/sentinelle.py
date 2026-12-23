@@ -27,6 +27,14 @@ PORTS_RISQUE = {
     5555: ("Débogage Android (ADB)", "elevee"), 5900: ("VNC", "moyenne"),
     6379: ("Redis", "elevee"), 9200: ("Elasticsearch", "elevee"), 27017: ("MongoDB", "elevee"),
 }
+# Usage habituel des ports exposés ; ceux de EXPOSE_ELEVE ne devraient pas l'être sans raison
+SERVICES = {
+    22: "accès SSH", 80: "site web non chiffré", 443: "site web chiffré (HTTPS)", 445: "partage de fichiers Windows",
+    1883: "MQTT non chiffré", 1884: "MQTT non chiffré", 5027: "traceur GPS (Traccar)", 8123: "Home Assistant",
+    8883: "MQTT chiffré", 8884: "MQTT chiffré", **{p: n for p, (n, _) in PORTS_RISQUE.items()},
+}
+EXPOSE_ELEVE = {22, 445, 1883, 1884}
+MAX_SOURCES = 50
 LISTES = {
     "domaines": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.medium-onlydomains.txt",
     "botnets": "https://feodotracker.abuse.ch/downloads/ipblocklist.txt",
@@ -209,13 +217,13 @@ class Moteur:
                 os.replace(self.fichier, self.fichier + ".illisible")
                 print(f"État illisible, mis de côté : {err}")
         for a in self.appareils.values():
-            a["domaines"], a["connexions"] = {}, 0
+            a["domaines"], a["destinations"], a["connexions"] = {}, {}, 0
             self.par_ip[a["ip"]] = a["mac"]
 
     def sauver(self):
         with self.verrou:
             # Les sites consultés ne sont jamais écrits sur le disque.
-            app = {m: {k: v for k, v in a.items() if k not in ("domaines", "connexions")}
+            app = {m: {k: v for k, v in a.items() if k not in ("domaines", "destinations", "connexions")}
                    for m, a in self.appareils.items()}
             texte = json.dumps({"debut": self.debut, "alertes": self.alertes, "appareils": app,
                                 "passerelle_mac": self.passerelle_mac, "derniere_verif": self.derniere_verif})
@@ -248,18 +256,26 @@ class Moteur:
         t = time.time()
         a = self.alertes.get(cle)
         if a:
-            a["derniere"], a["nombre"] = t, a["nombre"] + 1
-            return
+            aggravee = GRAVITES[gravite] > GRAVITES[a["gravite"]]
+            a.update(gravite=gravite, titre=titre, detail=detail, conseil=conseil, derniere=t, nombre=a["nombre"] + 1)
+            if aggravee and not a["ignoree"]:
+                self.prevenir(cle, a)
+            return a.setdefault("infos", {})
         if len(self.alertes) >= MAX_ALERTES:
             del self.alertes[min(self.alertes, key=lambda k: self.alertes[k]["derniere"])]
         self.alertes[cle] = {"gravite": gravite, "titre": titre, "detail": detail, "conseil": conseil,
-                             "premiere": t, "derniere": t, "nombre": 1, "ignoree": False}
-        print(f"ALERTE [{gravite}] {titre} : {detail}")
+                             "premiere": t, "derniere": t, "nombre": 1, "ignoree": False, "infos": {}}
+        self.prevenir(cle, self.alertes[cle])
+        return self.alertes[cle]["infos"]
+
+    def prevenir(self, cle, a):
+        t, gravite, titre = time.time(), a["gravite"], a["titre"]
+        print(f"ALERTE [{gravite}] {titre} : {a['detail']}")
         self.notifs = [x for x in self.notifs if t - x < 3600]
         if GRAVITES[gravite] >= GRAVITES[self.opt.get("gravite_notification", "elevee")] \
                 and len(self.notifs) < MAX_NOTIFS_HEURE:
             self.notifs.append(t)
-            self.a_notifier.append((cle, titre, f"{detail}\n\n{conseil}"))
+            self.a_notifier.append((cle, titre, f"{a['detail']}\n\n{a['conseil']}"))
 
     def appareil(self, mac, ip=None, nom=None):
         if mac in self.mac_locales or int(mac[:2], 16) & 1:
@@ -269,7 +285,7 @@ class Moteur:
             if len(self.appareils) >= MAX_APPAREILS:
                 return
             a = self.appareils[mac] = {"mac": mac, "ip": ip or "", "nom": nom or "", "surnom": "", "premiere": t,
-                                       "derniere": t, "ports": [], "domaines": {}, "connexions": 0}
+                                       "derniere": t, "ports": [], "domaines": {}, "destinations": {}, "connexions": 0}
             if t - self.debut > APPRENTISSAGE:
                 alea = " Son adresse est aléatoire : c'est souvent un téléphone." if int(mac[:2], 16) & 2 else ""
                 self.alerte(f"nouveau:{mac}", "moyenne", "Nouvel appareil sur le réseau",
@@ -325,15 +341,25 @@ class Moteur:
     def voir_connexion(self, src, dst, port):
         s, d = ipaddress.IPv4Address(src), ipaddress.IPv4Address(dst)
         if s.is_global and d.is_private:
-            service = f" ({PORTS_RISQUE[port][0]})" if port in PORTS_RISQUE else ""
-            self.alerte(f"expose:{dst}:{port}", "critique" if service else "moyenne",
-                        "Service accessible depuis Internet",
-                        f"{self.nom(dst)} reçoit des connexions d'Internet sur le port {port}{service}.",
-                        "Si ce n'est pas voulu, supprimez la redirection de port dans la box.")
+            service = f" ({SERVICES[port]})" if port in SERVICES else ""
+            infos = self.alerte(
+                f"expose:{dst}:{port}",
+                "critique" if port in PORTS_RISQUE else "elevee" if port in EXPOSE_ELEVE else "moyenne",
+                "Service accessible depuis Internet",
+                f"{self.nom(dst)} reçoit des tentatives de connexion d'Internet sur le port {port}{service}.",
+                "Si ce n'est pas voulu, supprimez la redirection de port dans la box.")
+            sources = infos.setdefault("sources", {})
+            if src not in sources and len(sources) >= MAX_SOURCES:
+                del sources[min(sources, key=lambda k: sources[k]["derniere"])]
+            x = sources.setdefault(src, {"nombre": 0, "nom": None})
+            x.update(nombre=x["nombre"] + 1, derniere=time.time(), dangereuse=self.menaces.ip(src))
         elif s.is_private and d.is_global:
             a = self.appareils.get(self.par_ip.get(src))
             if a:
                 a["connexions"] += 1
+                d, c = a["destinations"], f"{dst}:{port}"
+                if c in d or len(d) < MAX_DOMAINES:
+                    d[c] = d.get(c, 0) + 1
             if self.menaces.ip(dst):
                 self.alerte(f"ip:{src}:{dst}", "critique", "Connexion vers un serveur malveillant",
                             f"{self.nom(src)} s'est connecté à {dst} (port {port}), présent dans une liste "
@@ -349,9 +375,10 @@ class Moteur:
             cibles.add((dst, port))
             self.scans[src] = (debut, cibles)
             if len(cibles) == SEUIL_SCAN:
-                self.alerte(f"scan:{src}", "elevee", "Un appareil explore le réseau",
+                infos = self.alerte(f"scan:{src}", "elevee", "Un appareil explore le réseau",
                             f"{self.nom(src)} a essayé {SEUIL_SCAN} services différents en moins d'une minute.",
                             "Normal avec une application d'analyse réseau. Sinon, l'appareil est peut-être infecté.")
+                infos["cibles"] = sorted(f"{i}:{p}" for i, p in cibles)
 
     def paquet(self, p):
         """Analyse une trame Ethernet. Les données réseau sont hostiles : tout est borné."""
@@ -450,6 +477,30 @@ class Moteur:
                             "Désactivez ce service dans les réglages de l'appareil si vous ne l'utilisez pas.")
             self.derniere_verif = time.time()
 
+    def enqueter(self):
+        """Complète les alertes d'exposition : le service répond-il, à qui sont les adresses ?"""
+        with self.verrou:
+            exposes = [(c, a.setdefault("infos", {})) for c, a in self.alertes.items() if c.startswith("expose:")]
+            tests = [(c, i) for c, i in exposes if time.time() - i.get("teste", 0) > 3600]
+            anonymes = [(ip, x) for _, i in exposes for ip, x in i.get("sources", {}).items() if x["nom"] is None]
+        for cle, infos in tests:
+            _, ip, port = cle.split(":")
+            try:
+                with socket.create_connection((ip, int(port)), 1.5):
+                    ok = True
+            except OSError:
+                ok = False
+            with self.verrou:
+                infos.update(repond=ok, teste=time.time())
+        # shortcut: 5 noms par minute, à augmenter si beaucoup d'adresses restent sans nom
+        for ip, x in anonymes[-5:]:
+            try:
+                nom = nom_sur(socket.gethostbyaddr(ip)[0])
+            except OSError:
+                nom = ""
+            with self.verrou:
+                x["nom"] = nom
+
     def etat(self):
         with self.verrou:
             return {
@@ -458,7 +509,8 @@ class Moteur:
                 "derniere_verif": self.derniere_verif,
                 "listes": {n: self.menaces.maj.get(n) for n in LISTES},
                 "alertes": [{"cle": k, **a} for k, a in self.alertes.items()],
-                "appareils": [{**a, "domaines": sorted(a["domaines"].items(), key=lambda x: -x[1])[:30]}
+                "appareils": [{**a, **{c: sorted(a[c].items(), key=lambda x: -x[1])[:30]
+                                       for c in ("domaines", "destinations")}}
                               for a in self.appareils.values()],
             }
 
@@ -506,7 +558,7 @@ class Moteur:
     def boucle(self):
         prochaine_liste = prochains_noms = 0
         while True:
-            for nom, f in (("réseau", self.reseau_local), ("publication", self.publier), ("sauvegarde", self.sauver)):
+            for nom, f in (("réseau", self.reseau_local), ("enquête", self.enqueter), ("publication", self.publier), ("sauvegarde", self.sauver)):
                 try:
                     f()
                 except Exception as e:
