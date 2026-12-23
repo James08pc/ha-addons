@@ -1,5 +1,5 @@
 name: "Sentinelle réseau"
-version: "1.0.0"
+version: "1.0.1"
 slug: sentinelle_reseau
 description: "Surveille le trafic réseau et signale les fuites d'informations et failles de sécurité"
 url: "https://github.com/James08pc/ha-addons/tree/main/sentinelle_reseau"

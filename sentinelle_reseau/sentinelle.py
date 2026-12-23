@@ -22,7 +22,7 @@ SEUIL_SCAN, FENETRE_SCAN = 20, 60
 MAX_NOTIFS_HEURE = 10
 
 PORTS_RISQUE = {
-    21: ("FTP", "moyenne"), 23: ("Telnet", "elevee"), 2323: ("Telnet", "elevee"),
+    21: ("FTP", "moyenne"), 23: ("Telnet", "elevee"),
     2375: ("Docker sans protection", "critique"), 3389: ("Bureau à distance", "moyenne"),
     5555: ("Débogage Android (ADB)", "elevee"), 5900: ("VNC", "moyenne"),
     6379: ("Redis", "elevee"), 9200: ("Elasticsearch", "elevee"), 27017: ("MongoDB", "elevee"),
@@ -300,10 +300,10 @@ class Moteur:
     def voir_connexion(self, src, dst, port):
         s, d = ipaddress.IPv4Address(src), ipaddress.IPv4Address(dst)
         if s.is_global and d.is_private:
-            service, g = PORTS_RISQUE.get(port, (f"port {port}", "moyenne"))
-            self.alerte(f"expose:{dst}:{port}", "critique" if port in PORTS_RISQUE else g,
+            service = f" ({PORTS_RISQUE[port][0]})" if port in PORTS_RISQUE else ""
+            self.alerte(f"expose:{dst}:{port}", "critique" if service else "moyenne",
                         "Service accessible depuis Internet",
-                        f"{self.nom(dst)} reçoit des connexions d'Internet sur {service} (port {port}).",
+                        f"{self.nom(dst)} reçoit des connexions d'Internet sur le port {port}{service}.",
                         "Si ce n'est pas voulu, supprimez la redirection de port dans la box.")
         elif s.is_private and d.is_global:
             a = self.appareils.get(self.par_ip.get(src))

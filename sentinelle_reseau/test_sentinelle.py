@@ -130,6 +130,14 @@ for base in (arp(A, "192.168.1.10"), udp("192.168.1.10", "192.168.1.45", 53, dns
         except (ValueError, IndexError, struct.error):
             pass
 
+# Ports à risque : seul un port ouvert est signalé
+m = moteur()
+m.sous_reseaux = [ipaddress.ip_network("127.0.0.0/8")]
+m.appareil(B, "127.0.0.9")
+with socket.create_server(("127.0.0.9", 5555)):
+    m.verifier_ports()
+assert list(m.alertes) == [f"port:{B}:5555"] and m.appareils[B]["ports"] == [5555]
+
 # État relu après redémarrage
 m.sauver()
 assert s.Moteur({}).alertes == m.alertes
