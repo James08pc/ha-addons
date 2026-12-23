@@ -45,7 +45,7 @@ main{padding-top:18px!important;padding-bottom:90px!important}
 .nom{font-weight:600;line-height:1.25;display:block}.inconnu{font-weight:400;color:var(--doux)}
 .fleche{width:9px;height:9px;border:solid var(--doux);border-width:0 2px 2px 0;transform:rotate(45deg);transition:transform .15s}
 [aria-expanded=true] .fleche{transform:rotate(225deg)}
-.fiche{padding:2px 14px 12px 72px}
+.fiche{padding:2px 14px 12px 72px}.fuite{padding:12px 14px}.fuite .nom{margin-bottom:6px}.fuite dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:4px 14px}.fuite dt{color:var(--doux)}.fuite .actions{margin-top:8px}
 .fiche dl,.etat dl,.details dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:4px 14px}dt{color:var(--doux)}dd{margin:0}
 .fiche h3,.details h3{font-size:.95rem;margin:12px 0 2px}.fiche ul,.details ul{padding-left:18px}.details{padding-bottom:12px;font-size:.95rem}.details li{margin-bottom:4px}.mal{color:var(--critique)}
 form{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 12px}form label{flex-basis:100%}
@@ -135,6 +135,16 @@ function listeAppareils(){const parMac={};for(const a of E.alertes)if(!a.ignoree
   return el("li",{},el("button",{class:"tete"+(g?` ${g} g-${g}`:""),"aria-expanded":String(o),"data-f":"d"+d.mac,onclick:()=>{o?vue.ouverts.delete(d.mac):vue.ouverts.add(d.mac);afficher()}},
    el("span",{class:"num"},d.ip.split(".")[3]||"?"),el("span",{},el("span",{class:"nom"+(nom(d)?"":" inconnu")},nom(d)||"Sans nom"),el("span",{class:"doux"},al.length?pl(al.length,"point")+" à vérifier":"Vu "+quand(d.derniere))),el("span",{class:"fleche"})),
    o&&fiche(d,al))}))])}
+function pageFuites(){const f=E.alertes.filter(a=>a.cle.startsWith("clair:")&&!a.ignoree).sort((a,b)=>b.derniere-a.derniere);
+ const intro=el("p",{class:"doux",style:"margin:4px 0 14px"},"Chaque ligne est un mot de passe qui circule en clair sur votre réseau. Sentinelle note l'appareil, le service et l'identifiant pour vous aider à corriger, mais n'enregistre jamais le mot de passe. Pour chaque fuite : activez la version chiffrée du service (HTTPS, MQTT avec TLS, FTPS), puis changez le mot de passe exposé.");
+ if(!f.length)return[intro,el("p",{class:"vide"},"Aucun mot de passe en clair détecté pour l'instant.")];
+ return[intro,el("ul",{class:"liste"},...f.map(a=>{const i=a.infos||{},d=concerne(a);
+  return el("li",{},el("div",{class:"fuite"},
+   el("span",{class:"nom"},d&&nom(d)||lisible(a.detail).split(" envoie")[0]),
+   el("dl",{},...[["Service",i.protocole||"?"],["Identifiant",i.utilisateur||"non visible dans ce protocole"],
+    ["Envoyé vers",(i.cible||"?")+(i.port?" (port "+i.port+")":"")],["Où",i.internet?"vers Internet, à corriger en priorité":"sur le réseau local"],
+    ["Vu",`${a.nombre>1?a.nombre+" fois, dernière fois ":""}${quand(a.derniere)}`]].flatMap(([k,v])=>[el("dt",{},k),el("dd",{class:k==="Où"&&i.internet?"mal":null},v)])),
+   el("div",{class:"actions"},el("button",{class:"lien","data-f":"fi"+a.cle,onclick:()=>ignorer([a],true)},"Ignorer"),d&&el("button",{class:"lien","data-f":"fv"+a.cle,onclick:()=>voir(d)},"Voir l'appareil"))))}))]}
 function pageAppareils(){const zone=el("div",{},...listeAppareils()),i=el("input",{id:"cherche",type:"search",placeholder:"Nom ou adresse","aria-label":"Chercher un appareil","data-f":"cherche"});
  i.value=vue.cherche;i.oninput=()=>{vue.cherche=i.value;zone.replaceChildren(...listeAppareils())};
  return[i,el("div",{class:"filtres",role:"group","aria-label":"Filtrer"},...[["tous","Tous"],["alerte","À vérifier"],["sansnom","Sans nom"]].map(([k,t])=>el("button",{"aria-pressed":String(vue.filtre===k),"data-f":"f"+k,onclick:()=>{vue.filtre=k;afficher()}},t))),zone]}
@@ -150,8 +160,8 @@ function afficher(){if(!E)return;
  const autres=act.length-(pire&&pire!=="moyenne"?n(pire):0);
  $("resume").textContent=`${pl(E.appareils.length,"appareil surveillé","appareils surveillés")}${autres?`, ${pl(autres,pire==="moyenne"?"point":"autre point",pire==="moyenne"?"points":"autres points")} à vérifier`:""}.${ko?" Une carte réseau n'est pas écoutée, voir État.":""}`;
  const f=document.activeElement?.dataset?.f,sel=f==="cherche"?document.activeElement.selectionStart:null;
- $("onglets").replaceChildren(...[["alertes",`À vérifier (${act.length})`],["appareils","Appareils"],["etat","État"]].map(([k,t])=>el("button",{"aria-current":vue.onglet===k&&"page","data-f":"o"+k,onclick:()=>{vue.onglet=k;vue.renomme=null;afficher();scrollTo(0,0)}},t)));
- $("contenu").replaceChildren(...{alertes:pageAlertes,appareils:pageAppareils,etat:pageEtat}[vue.onglet]().filter(Boolean));
+ $("onglets").replaceChildren(...[["alertes",`À vérifier (${act.length})`],["fuites",`Fuites (${E.alertes.filter(a=>a.cle.startsWith("clair:")&&!a.ignoree).length})`],["appareils","Appareils"],["etat","État"]].map(([k,t])=>el("button",{"aria-current":vue.onglet===k&&"page","data-f":"o"+k,onclick:()=>{vue.onglet=k;vue.renomme=null;afficher();scrollTo(0,0)}},t)));
+ $("contenu").replaceChildren(...{alertes:pageAlertes,fuites:pageFuites,appareils:pageAppareils,etat:pageEtat}[vue.onglet]().filter(Boolean));
  if(f){const c=[...document.querySelectorAll("[data-f]")].find(x=>x.dataset.f===f);c?.focus({preventScroll:true});if(sel!=null)c?.setSelectionRange(sel,sel)}}
 async function charger(auto){try{const r=await fetch("api/etat");if(!r.ok)throw 0;E=await r.json();
  if(!(auto===true&&vue.renomme))afficher()} // ne pas effacer un nom en cours de saisie

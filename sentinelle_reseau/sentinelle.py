@@ -1,4 +1,6 @@
 """Sentinelle réseau : analyse passive du trafic vu par Home Assistant."""
+import base64
+from binascii import Error as binascii_error
 import ipaddress
 import json
 import os
@@ -117,10 +119,28 @@ def lire_dhcp(d):
     return None
 
 
+def nom_utilisateur(texte):
+    """Garde un identifiant lisible (@ et . autorisés pour les e-mails), jamais un mot de passe."""
+    return re.sub(r"[^\w.@+-]", "", str(texte or ""))[:64]
+
+
+def utilisateur_http(d):
+    """Identifiant d'une requête HTTP, sans jamais toucher au mot de passe qui le suit."""
+    m = re.search(rb"\r\nauthorization: basic ([A-Za-z0-9+/=]+)", d, re.I)
+    if m:
+        try:  # base64 "utilisateur:motdepasse" -> on ne garde que la partie avant ':'
+            return nom_utilisateur(base64.b64decode(m[1], validate=True).split(b":", 1)[0].decode("latin1"))
+        except (ValueError, binascii_error):
+            return ""
+    m = re.search(rb"[?&\r\n\"](?:user|username|login|email|utilisateur|identifiant)\"?\s*[=:]\s*\"?([^&\"\r\n]{1,64})", d, re.I)
+    return nom_utilisateur(m[1].decode("latin1")) if m else ""
+
+
 def identifiant_en_clair(dport, d):
-    """Protocole si le message transporte un mot de passe non chiffré, sinon None."""
+    """(protocole, identifiant) si le message transporte un mot de passe non chiffré, sinon None.
+    Le mot de passe lui-même n'est jamais lu ni renvoyé."""
     if dport in (21, 110) and d[:5].upper() == b"PASS ":
-        return "FTP" if dport == 21 else "POP3"
+        return ("FTP" if dport == 21 else "POP3"), ""  # l'identifiant est dans un paquet USER précédent
     if dport == 1883 and d[:1] == b"\x10":
         i = 1
         while i < min(5, len(d)) and d[i] & 0x80:
@@ -129,12 +149,12 @@ def identifiant_en_clair(dport, d):
         if len(d) < i + 2:
             return None
         i += 2 + struct.unpack("!H", d[i:i + 2])[0] + 1
-        return "MQTT" if i < len(d) and d[i] & 0x40 else None
+        return ("MQTT", "") if i < len(d) and d[i] & 0x40 else None
     if d[:4] in (b"GET ", b"POST", b"PUT "):
         bas = d.lower()
         if b"\r\nauthorization: basic " in bas or re.search(
                 rb"[?&\r\n\"](password|passwd|pwd|mot_de_passe)\"?\s*[=:]", bas):
-            return "HTTP"
+            return "HTTP", utilisateur_http(d)
     return None
 
 
@@ -410,15 +430,20 @@ class Moteur:
                 if p[t + 13] & 0x12 == 2:
                     self.voir_connexion(src, dst, dport)
                     return
-                protocole = identifiant_en_clair(dport, p[t + (p[t + 12] >> 4) * 4:])
-                if protocole:
+                clair = identifiant_en_clair(dport, p[t + (p[t + 12] >> 4) * 4:])
+                if clair:
+                    protocole, utilisateur = clair
                     ext = ipaddress.IPv4Address(dst).is_global
-                    self.alerte(f"clair:{src}:{dst}:{dport}", "critique" if ext else "moyenne",
-                                "Mot de passe envoyé sans chiffrement",
-                                f"{self.nom(src)} envoie un mot de passe en {protocole} non chiffré à "
-                                f"{self.nom(dst)} (port {dport}){', sur Internet' if ext else ''}.",
-                                "Activez la version sécurisée (HTTPS, MQTT avec TLS, FTPS)"
-                                + (" et changez ce mot de passe." if ext else " si l'appareil le permet."))
+                    compte = f" avec l'identifiant « {utilisateur} »" if utilisateur else ""
+                    infos = self.alerte(f"clair:{src}:{dst}:{dport}", "critique" if ext else "moyenne",
+                                        "Mot de passe envoyé sans chiffrement",
+                                        f"{self.nom(src)} envoie un mot de passe en {protocole} non chiffré"
+                                        f"{compte} à {self.nom(dst)} (port {dport}){', sur Internet' if ext else ''}.",
+                                        "Activez la version sécurisée (HTTPS, MQTT avec TLS, FTPS)"
+                                        + (" et changez ce mot de passe." if ext else " si l'appareil le permet."))
+                    infos.update(protocole=protocole, cible=self.nom(dst), port=dport, internet=ext)
+                    if utilisateur:
+                        infos["utilisateur"] = utilisateur
 
     def capturer(self, iface):
         while True:

@@ -34,6 +34,10 @@ Le trafic d'un appareil passant par la passerelle peut apparaître aussi au nom 
 
 Les sites demandés restent en mémoire et disparaissent au redémarrage, sauf ceux cités dans une alerte. Rien n'est envoyé à l'extérieur : seules les listes de menaces sont téléchargées (HaGeZi, abuse.ch, Spamhaus).
 
+## Onglet Fuites
+
+Regroupe les mots de passe qui circulent en clair, avec l'appareil, le service et l'identifiant utilisé, pour savoir quoi corriger. Le mot de passe lui-même n'est jamais lu, enregistré ni affiché.
+
 ## Détails des alertes
 
 Pour un service accessible depuis Internet, Sentinelle note les 50 dernières adresses à l'origine des tentatives, cherche leur nom par le DNS et vérifie chaque heure si le service répond.

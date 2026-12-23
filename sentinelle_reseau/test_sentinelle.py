@@ -1,4 +1,5 @@
 """python3 test_sentinelle.py"""
+import json
 import os
 import socket
 import struct
@@ -117,16 +118,24 @@ assert list(m.alertes) == ["scan:192.168.1.10"] and len(m.alertes["scan:192.168.
 # Mots de passe en clair : détectés, jamais conservés
 mqtt = lambda f: b"\x10\x20\x00\x04MQTT\x04" + bytes([f]) + b"\0\x3c\0\1a"
 c = s.identifiant_en_clair
-assert c(80, b"GET / HTTP/1.1\r\nAuthorization: Basic c2VjcmV0\r\n\r\n") == "HTTP"
-assert c(80, b"POST /l HTTP/1.1\r\n\r\nuser=a&password=SECRET") == "HTTP"
-assert c(8123, b'POST /l HTTP/1.1\r\n\r\n{"password": "SECRET"}') == "HTTP"
+# base64("alice:secret") : on garde "alice", jamais "secret"
+assert c(80, b"GET / HTTP/1.1\r\nAuthorization: Basic YWxpY2U6c2VjcmV0\r\n\r\n") == ("HTTP", "alice")
+assert c(80, b"POST /l HTTP/1.1\r\n\r\nusername=bob&password=SECRET") == ("HTTP", "bob")
+assert c(8123, b'POST /l HTTP/1.1\r\n\r\n{"password": "SECRET"}') == ("HTTP", "")
 assert c(80, b"GET /forgot-password HTTP/1.1\r\n\r\n") is None
-assert c(1883, mqtt(0xC2)) == "MQTT" and c(1883, mqtt(0x02)) is None
-assert c(21, b"PASS SECRET\r\n") == "FTP" and c(1883, b"\x10") is None and c(80, b"") is None
+assert c(1883, mqtt(0xC2)) == ("MQTT", "") and c(1883, mqtt(0x02)) is None
+assert c(21, b"PASS SECRET\r\n") == ("FTP", "") and c(1883, b"\x10") is None and c(80, b"") is None
+assert s.nom_utilisateur("a b;c@d.fr") == "abc@d.fr" 
 m = moteur()
 m.paquet(tcp("192.168.1.10", "93.184.216.34", 21, b"PASS SECRET\r\n"))
+m.paquet(tcp("192.168.1.10", "192.168.1.68", 80, b"POST / HTTP/1.1\r\nAuthorization: Basic YWxpY2U6c2VjcmV0\r\n\r\n"))
+a = m.alertes["clair:192.168.1.10:192.168.1.68:80"]
+assert a["gravite"] == "moyenne" and a["infos"]["utilisateur"] == "alice" and a["infos"]["protocole"] == "HTTP"
+assert "alice" in a["detail"] and a["infos"]["internet"] is False
 m.sauver()
-assert "clair:192.168.1.10:93.184.216.34:21" in m.alertes and "SECRET" not in open(m.fichier).read()
+assert "clair:192.168.1.10:93.184.216.34:21" in m.alertes
+# le mot de passe n'est jamais stocké, ni dans l'état ni dans l'API
+assert "SECRET" not in open(m.fichier).read() and "secret" not in json.dumps(m.etat())
 
 # ARP : un changement simple est normal, une alternance ou une box usurpée non
 m = moteur()
