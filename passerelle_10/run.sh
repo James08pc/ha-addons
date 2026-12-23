@@ -56,8 +56,17 @@ bashio::log.info "Utilisation de ${IPT} (chaîne ${FWD_CHAIN})"
 
 RULES=(
     "nat POSTROUTING -s ${NET} ! -d ${NET} -o ${WAN} -j MASQUERADE"
+    # Chaque règle est insérée en tête : la dernière de la liste est évaluée la première.
     # Sans -i : sur un mini PC, câble et Wi-Fi peuvent recevoir tous deux le trafic 10.0.0.x
-    "filter ${FWD_CHAIN} -s ${NET} ! -d ${NET} -j ACCEPT"
+    "filter ${FWD_CHAIN} -s ${NET} ! -d ${NET} -o ${WAN} -j ACCEPT"
+    # Internet seulement : ni le réseau de la box, ni les réseaux internes de Home Assistant (172.30.x)
+    "filter ${FWD_CHAIN} -s ${NET} -d 192.168.0.0/16 -m conntrack --ctstate NEW -j DROP"
+    "filter ${FWD_CHAIN} -s ${NET} -d 172.16.0.0/12 -m conntrack --ctstate NEW -j DROP"
+    "filter ${FWD_CHAIN} -s ${NET} ! -d ${NET} -m iprange --dst-range 10.0.0.0-10.255.255.255 -m conntrack --ctstate NEW -j DROP"
+    # Exceptions : le DNS donné aux appareils et les ports publiés par Home Assistant (MQTT...)
+    "filter ${FWD_CHAIN} -s ${NET} -d ${DNS} -p udp --dport 53 -j ACCEPT"
+    "filter ${FWD_CHAIN} -s ${NET} -d ${DNS} -p tcp --dport 53 -j ACCEPT"
+    "filter ${FWD_CHAIN} -s ${NET} -m conntrack --ctstate DNAT -j ACCEPT"
     "filter ${FWD_CHAIN} -d ${NET} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT"
 )
 
@@ -74,6 +83,7 @@ del_rules() {
     done
 }
 
+del_rules  # restes d'un arrêt brutal : l'ordre des règles compte
 add_rules
 bashio::log.info "NAT actif : ${NET} -> Internet via ${WAN}"
 
