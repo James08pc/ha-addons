@@ -45,6 +45,31 @@ FILTRE = (
 )
 
 
+# Noms que Home Assistant connaît déjà : [adresse MAC ou page web de l'appareil, nom]
+MODELE_NOMS = """{% set ns = namespace(r=[]) %}
+{% for d in states | map(attribute='entity_id') | map('device_id') | reject('none') | unique %}
+{% set nom = device_attr(d, 'name_by_user') or device_attr(d, 'name') %}
+{% for c in device_attr(d, 'connections') or [] if c[0] == 'mac' %}{% set ns.r = ns.r + [[c[1], nom]] %}{% endfor %}
+{% set ns.r = ns.r + [[device_attr(d, 'configuration_url') | string, nom]] %}
+{% endfor %}{{ ns.r | to_json }}"""
+
+
+def lire_noms(liste):
+    """{mac ou ip: nom} ; une adresse web n'est gardée que si elle contient une IP."""
+    noms = {}
+    for cle, nom in liste:
+        m = re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", str(cle).lower()) \
+            or re.search(r"(?<=//)\d+\.\d+\.\d+\.\d+", str(cle))
+        nom = nom_affichable(nom)
+        if m and nom:
+            noms.setdefault(m[0], nom)
+    return noms
+
+
+def nom_affichable(texte):
+    return re.sub(r"[^\w .'()-]", "", str(texte or ""))[:60].strip()
+
+
 def nom_sur(texte):
     """Les noms viennent du réseau : on ne garde que des caractères inoffensifs."""
     return re.sub(r"[^A-Za-z0-9._-]", "", texte)[:253]
@@ -216,7 +241,7 @@ class Moteur:
 
     def nom(self, ip):
         a = self.appareils.get(self.par_ip.get(ip))
-        n = a and (a["surnom"] or a["nom"])
+        n = a and (a["surnom"] or a.get("nom_ha") or a["nom"])
         return f"{n} ({ip})" if n else f"Home Assistant ({ip})" if ip in self.ip_locales else ip
 
     def alerte(self, cle, gravite, titre, detail, conseil):
@@ -444,7 +469,13 @@ class Moteur:
         req = urllib.request.Request(f"http://supervisor/core/api/{chemin}", json.dumps(corps).encode(),
                                      {"Authorization": f"Bearer {jeton}", "Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=10) as r:
-            r.read()
+            return r.read()
+
+    def nommer(self):
+        noms = lire_noms(json.loads(self.appeler_ha("template", {"template": MODELE_NOMS}) or "[]"))
+        with self.verrou:
+            for a in self.appareils.values():
+                a["nom_ha"] = noms.get(a["mac"]) or noms.get(a["ip"]) or ""
 
     def publier(self):
         with self.verrou:
@@ -473,13 +504,19 @@ class Moteur:
             print(f"Home Assistant injoignable : {e}")
 
     def boucle(self):
-        prochaine_liste = 0
+        prochaine_liste = prochains_noms = 0
         while True:
             for nom, f in (("réseau", self.reseau_local), ("publication", self.publier), ("sauvegarde", self.sauver)):
                 try:
                     f()
                 except Exception as e:
                     print(f"Erreur {nom} : {e}")
+            if time.time() > prochains_noms:
+                prochains_noms = time.time() + 600
+                try:
+                    self.nommer()
+                except Exception as e:
+                    print(f"Noms des appareils non récupérés : {e}")
             if time.time() > prochaine_liste:
                 self.menaces.actualiser()
                 prochaine_liste = time.time() + 3600
@@ -538,7 +575,7 @@ def serveur(moteur, adresse, client):
                     if self.path == "/api/alerte":
                         moteur.alertes[d["cle"]]["ignoree"] = bool(d["ignoree"])
                     elif self.path == "/api/appareil":
-                        moteur.appareils[d["mac"]]["surnom"] = re.sub(r"[^\w .'-]", "", str(d["surnom"]))[:60].strip()
+                        moteur.appareils[d["mac"]]["surnom"] = nom_affichable(d["surnom"])
                     else:
                         raise ValueError
                     moteur.sauver()

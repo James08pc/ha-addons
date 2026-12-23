@@ -138,6 +138,16 @@ with socket.create_server(("127.0.0.9", 5555)):
     m.verifier_ports()
 assert list(m.alertes) == [f"port:{B}:5555"] and m.appareils[B]["ports"] == [5555]
 
+# Noms repris de Home Assistant : MAC, page web locale, le reste est écarté
+assert s.lire_noms([["EC:71:DB:96:8F:D5", "Garage"], ["http://192.168.1.68:2323", "Tab <10>"], ["None", "x"],
+                    ["homeassistant://hacs", "y"], ["http://192.168.1.68/", "autre"], ["http://1.2.3.4", None]]
+                   ) == {"ec:71:db:96:8f:d5": "Garage", "192.168.1.68": "Tab 10"}
+m = moteur()
+m.appareil(B, "192.168.1.68")
+m.appeler_ha = lambda *a: b'[["http://192.168.1.68:2323", "Tab 10"]]'
+m.nommer()
+assert m.nom("192.168.1.68") == "Tab 10 (192.168.1.68)"
+
 # État relu après redémarrage
 m.sauver()
 assert s.Moteur({}).alertes == m.alertes
