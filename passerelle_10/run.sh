@@ -62,7 +62,9 @@ RULES=(
     # Internet seulement : ni le réseau de la box, ni les réseaux internes de Home Assistant (172.30.x)
     "filter ${FWD_CHAIN} -s ${NET} -d 192.168.0.0/16 -m conntrack --ctstate NEW -j DROP"
     "filter ${FWD_CHAIN} -s ${NET} -d 172.16.0.0/12 -m conntrack --ctstate NEW -j DROP"
-    "filter ${FWD_CHAIN} -s ${NET} ! -d ${NET} -m iprange --dst-range 10.0.0.0-10.255.255.255 -m conntrack --ctstate NEW -j DROP"
+    "filter ${FWD_CHAIN} -s ${NET} -d 10.0.0.0/8 -m conntrack --ctstate NEW -j DROP"
+    # Notre propre réseau échappe au DROP ci-dessus (sans iprange : module absent de HA OS)
+    "filter ${FWD_CHAIN} -s ${NET} -d ${NET} -j RETURN"
     # Exceptions : le DNS donné aux appareils et les ports publiés par Home Assistant (MQTT...)
     "filter ${FWD_CHAIN} -s ${NET} -d ${DNS} -p udp --dport 53 -j ACCEPT"
     "filter ${FWD_CHAIN} -s ${NET} -d ${DNS} -p tcp --dport 53 -j ACCEPT"
