@@ -15,6 +15,8 @@ Fait de Home Assistant une passerelle `10.0.0.1` : les appareils en `10.0.0.x` s
 - **Deux cartes réseau** (conseillé) : DHCP automatique 10.0.0.100 → 10.0.0.200 sur la 2e carte. Régler cette carte dans *Paramètres → Système → Réseau* en IPv4 statique `10.0.0.1/24`, sans passerelle.
 - **Une seule carte réseau** : DHCP désactivé automatiquement (conflit avec la Livebox). Appareils en IP fixe : `10.0.0.X`, masque `255.255.255.0`, passerelle `10.0.0.1`, DNS `192.168.1.1`.
 
+Les appareils en `10.0.0.x` n'ont accès qu'à Internet, au DNS configuré et aux services de Home Assistant : le reste du réseau de la box (`192.168.x.x`) leur est fermé.
+
 Options : `interface`, `adresse`, `interface_sortie`, `dhcp`, `dhcp_debut`, `dhcp_fin`, `dns`.
 
 ### Sentinelle réseau (`sentinelle_reseau`)
