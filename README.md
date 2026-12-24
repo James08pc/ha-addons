@@ -17,6 +17,8 @@ Fait de Home Assistant une passerelle `10.0.0.1` : les appareils en `10.0.0.x` s
 
 Les appareils en `10.0.0.x` n'ont accès qu'à Internet, au DNS configuré et aux services de Home Assistant : le reste du réseau de la box (`192.168.x.x`) leur est fermé.
 
+Serveur d’heure (NTP) : réglez les caméras sur `10.0.0.1` comme serveur NTP.
+
 Page **Passerelle** dans le menu de Home Assistant : carte des appareils, sortie Internet et appareils vus récemment. Le profil AppArmor est en mode observation (il note les écarts sans rien bloquer).
 
 Options : `interface`, `adresse`, `interface_sortie`, `dhcp`, `dhcp_debut`, `dhcp_fin`, `dns`.

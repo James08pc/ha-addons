@@ -114,11 +114,28 @@ start_web() {
 }
 start_web || bashio::log.warning "Page d'état indisponible (la passerelle fonctionne)"
 
+# Serveur d'heure sur 10.0.0.1 (caméras). Sert l'horloge de Home Assistant sans jamais la régler (-x).
+cat > /tmp/chrony.conf <<EOF
+local stratum 10
+allow ${NET}
+bindaddress ${GW_IP}
+cmdport 0
+pidfile /tmp/chronyd.pid
+EOF
+chronyd -d -x -u root -f /tmp/chrony.conf &
+NTP_PID=$!
+sleep 1
+if kill -0 "$NTP_PID" 2>/dev/null; then
+    bashio::log.info "Serveur d'heure (NTP) actif sur ${GW_IP}"
+else
+    bashio::log.warning "Serveur d'heure indisponible (la passerelle fonctionne)"
+fi
+
 PID=""
 cleanup() {
     bashio::log.info "Arrêt : suppression des règles NAT"
     del_rules
-    for p in $PID $WEB_PIDS; do kill "$p" 2>/dev/null || true; done
+    for p in $PID $WEB_PIDS $NTP_PID; do kill "$p" 2>/dev/null || true; done
     exit 0
 }
 trap cleanup TERM INT
