@@ -1,0 +1,39 @@
+#include <tunables/global>
+
+# Mode observation (complain) : les écarts sont journalisés, rien n'est bloqué.
+profile passerelle_10 flags=(attach_disconnected,mediate_deleted,complain) {
+  #include <abstractions/base>
+
+  # Démarrage s6, routage, DHCP
+  capability net_admin,
+  capability net_raw,
+  capability net_bind_service,
+  capability chown,
+  capability fowner,
+  capability fsetid,
+  capability dac_override,
+  capability setuid,
+  capability setgid,
+  capability kill,
+
+  network,
+  unix,
+  signal,
+
+  # Lecture partout, exécution des seuls programmes de l'image
+  / r,
+  /** r,
+  /{bin,sbin,lib,lib64,usr,etc,command,package}/** mrix,
+  /init rix,
+  /run.sh rix,
+
+  # Écriture limitée aux dossiers de travail
+  /{run,var/run}/ rw,
+  /{run,var/run}/** rwkmix,
+  /tmp/ rw,
+  /tmp/** rwkl,
+  /data/** rwk,
+  /dev/** rw,
+  /proc/sys/net/ipv4/ip_forward w,
+  owner /proc/*/fd/* rw,
+}

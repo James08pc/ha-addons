@@ -1,5 +1,5 @@
 name: "Passerelle 10.0.0.1"
-version: "1.0.4"
+version: "1.0.5"
 slug: passerelle_10
 description: "Fait de Home Assistant une passerelle 10.0.0.1 vers la Livebox (NAT + DHCP)"
 arch:
@@ -9,6 +9,10 @@ init: false
 startup: services
 boot: auto
 host_network: true
+ingress: true
+ingress_port: 8974
+panel_icon: mdi:router-network
+panel_title: Passerelle
 privileged:
   - NET_ADMIN
   - NET_RAW

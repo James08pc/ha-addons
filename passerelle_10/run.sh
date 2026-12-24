@@ -89,11 +89,36 @@ del_rules  # restes d'un arrêt brutal : l'ordre des règles compte
 add_rules
 bashio::log.info "NAT actif : ${NET} -> Internet via ${WAN}"
 
+# Page d'état (Ingress). Accessoire : son échec ne doit jamais arrêter la passerelle.
+WWW=/tmp/www
+page() {
+    {
+        echo '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="30">'
+        echo '<meta name="viewport" content="width=device-width"><title>Passerelle</title>'
+        echo '<body style="font-family:sans-serif;background:#111;color:#eee;padding:1em">'
+        echo "<h2>Passerelle ${GW_IP}</h2><p>Appareils sur <b>${IFACE}</b>, sortie Internet par <b>${WAN}</b></p>"
+        echo '<h3>Appareils vus récemment</h3><pre>'
+        ip -4 neigh show | awk -v p="${GW_IP%.*}." 'index($1, p) == 1 && /lladdr/ {print $1}' | sort -u -t . -k4 -n
+        echo "</pre><p>Mis à jour à $(date +%H:%M:%S)</p>"
+    } > "${WWW}/index.html"
+}
+WEB_PIDS=""
+start_web() {
+    mkdir -p "$WWW"
+    printf 'A:172.30.32.2\nD:*\n' > /tmp/httpd.conf   # seul le relais Ingress de Home Assistant
+    page
+    while sleep 30; do page || true; done &
+    WEB_PIDS=$!
+    httpd -f -p "${WEB_ADDR:-172.30.32.1}:8974" -h "$WWW" -c /tmp/httpd.conf &
+    WEB_PIDS="$WEB_PIDS $!"
+}
+start_web || bashio::log.warning "Page d'état indisponible (la passerelle fonctionne)"
+
 PID=""
 cleanup() {
     bashio::log.info "Arrêt : suppression des règles NAT"
     del_rules
-    [ -n "$PID" ] && kill "$PID" 2>/dev/null || true
+    for p in $PID $WEB_PIDS; do kill "$p" 2>/dev/null || true; done
     exit 0
 }
 trap cleanup TERM INT
